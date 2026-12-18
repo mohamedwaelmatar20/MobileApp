@@ -1,0 +1,63 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function contact(d) {
+      return d.name is string && d.name.size() <= 60 &&
+        d.phone is string && d.phone.size() <= 16 &&
+        d.address is string && d.address.size() <= 240;
+    }
+    match /products/{id} {
+      allow read: if request.auth != null;
+      // Only the trusted Admin SDK or project console can write products.
+    }
+    match /users/{uid} {
+      function validProfile(d) {
+        return d.keys().hasOnly(['email','name','phone','address','cart','favorites']) &&
+          d.email == request.auth.token.email && contact(d) &&
+          d.cart is map && d.cart.size() <= 9 &&
+          d.favorites is list && d.favorites.size() <= 9;
+      }
+      allow get: if owner(uid);
+      allow create, update: if owner(uid) && validProfile(request.resource.data);
+
+      match /orders/{id} {
+        // Count the actual product price, rejecting invalid order lines.
+        function value(line) {
+          let product = get(/databases/$(database)/documents/products/$(line.id)).data;
+          return line.keys().hasOnly(['id','name','qty','price']) &&
+            line.name == product.name && line.price == product.price &&
+            line.qty is int && line.qty >= 1 && line.qty <= 99
+            ? line.qty * line.price : -1;
+        }
+        function cost(lines, i) {
+          return i < lines.size() ? value(lines[i]) : 0;
+        }
+        function validTotal(d) {
+          let a = cost(d.items,0);
+          let b = cost(d.items,1);
+          let c = cost(d.items,2);
+          let e = cost(d.items,3);
+          let f = cost(d.items,4);
+          let g = cost(d.items,5);
+          let h = cost(d.items,6);
+          let j = cost(d.items,7);
+          let k = cost(d.items,8);
+          return a>0 && b>=0 && c>=0 && e>=0 && f>=0 && g>=0 && h>=0 && j>=0 && k>=0 &&
+            d.total is int && d.total == a+b+c+e+f+g+h+j+k;
+        }
+        function validOrder(d) {
+          return d.keys().hasOnly(['name','phone','address','items','total','createdAt','status','payment']) &&
+            contact(d) && d.name.size() >= 2 && d.phone.matches('^[+]?[0-9]{8,15}$') &&
+            d.address.size() >= 8 && d.status == 'Placed' &&
+            d.payment == 'Cash on delivery' && d.createdAt == request.time &&
+            d.items is list && d.items.size() > 0 && d.items.size() <= 9 && validTotal(d);
+        }
+        allow read: if owner(uid);
+        allow create: if owner(uid) && validOrder(request.resource.data);
+      }
+    }
+  }
+}
